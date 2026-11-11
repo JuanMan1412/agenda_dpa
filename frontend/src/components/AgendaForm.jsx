@@ -3,12 +3,29 @@ import { toast } from 'sonner';
 import { cargarManual, editarExpediente } from '../api/agenda';
 import { errorMessage } from '../shared/helpers/expedientes';
 
+function crearClaveIdempotencia() {
+  const cryptoApi = globalThis.crypto;
+  if (typeof cryptoApi?.randomUUID === 'function') return cryptoApi.randomUUID();
+
+  // randomUUID solo está disponible en contextos seguros en algunos navegadores.
+  if (typeof cryptoApi?.getRandomValues === 'function') {
+    const bytes = cryptoApi.getRandomValues(new Uint8Array(16));
+    bytes[6] = (bytes[6] & 0x0f) | 0x40;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    const hex = [...bytes].map((byte) => byte.toString(16).padStart(2, '0')).join('');
+    return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+  }
+
+  // La clave solo evita reintentos duplicados; no se usa como secreto ni autorización.
+  return `registro-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+}
+
 const letraValida = /^[A-Za-zÁÉÍÓÚÜÑáéíóúüñ]{1,10}$/;
 
 export default function AgendaForm({ onRegistroCreado, onCancel, registro }) {
   const [data, setData] = useState({ causante: registro?.causante || '', asunto: registro?.asunto || '', letra: registro?.letra || '' });
   const [errors, setErrors] = useState({});
-  const [idempotencia] = useState(() => crypto.randomUUID());
+  const [idempotencia] = useState(crearClaveIdempotencia);
   const [enviando, setEnviando] = useState(false);
   const pending = useRef(false);
 
