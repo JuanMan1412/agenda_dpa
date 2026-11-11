@@ -39,6 +39,44 @@ def estado_numeracion():
             'habilitado': bool(control and control.habilitado)}
 
 
+@transaction.atomic
+def limpiar_agenda_y_reiniciar_numeracion(*, usuario, motivo):
+    """Elimina todos los expedientes y reinicia los correlativos de forma auditada."""
+    if not puede_confirmar_numeracion(usuario):
+        raise ValueError('Se requiere un administrador local activo.')
+    if not motivo.strip():
+        raise ValueError('El motivo es obligatorio.')
+
+    anio = timezone.localdate().year
+    _lock(f'correlativo-anual:{anio}')
+    control, _ = ControlNumeracion.objects.get_or_create(pk=1)
+    control = ControlNumeracion.objects.select_for_update().get(pk=1)
+    control.habilitado = False
+    control.anio_validado = None
+    control.ultimo_numero_libro = None
+    control.confirmado_por = None
+    control.fecha_confirmacion = None
+    control.save(update_fields=['habilitado', 'anio_validado', 'ultimo_numero_libro', 'confirmado_por', 'fecha_confirmacion'])
+
+    cantidad = Agenda.objects.count()
+    anios = list(CorrelativoAnual.objects.values_list('anio', flat=True))
+    if connection.vendor == 'postgresql':
+        # TRUNCATE no ejecuta los triggers por fila que prohíben DELETE. Se
+        # incluyen ambas tablas por la FK de auditoría y no se usa CASCADE: si
+        # existe otra dependencia, PostgreSQL aborta sin borrar datos ajenos.
+        with connection.cursor() as cursor:
+            tablas = ', '.join(connection.ops.quote_name(model._meta.db_table)
+                for model in (AuditoriaExpediente, Agenda))
+            cursor.execute(f'TRUNCATE TABLE {tablas} RESTART IDENTITY')
+    else:
+        AuditoriaExpediente.objects.all().delete()
+        Agenda.objects.all().delete()
+    CorrelativoAnual.objects.all().delete()
+    AuditoriaExpediente.objects.create(usuario=usuario, accion='LIMPIAR_AGENDA',
+        datos={'expedientes_eliminados': cantidad, 'correlativos_eliminados': anios}, motivo=motivo.strip())
+    return cantidad
+
+
 def puede_confirmar_numeracion(user):
     return bool(user and user.is_active and (user.is_superuser or
         (user.rol and user.rol.estado and user.rol.descripcion == 'ADMINISTRADOR')))

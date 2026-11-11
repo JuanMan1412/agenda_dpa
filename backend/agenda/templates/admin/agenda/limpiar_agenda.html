@@ -1,0 +1,20 @@
+{% extends "admin/base_site.html" %}
+{% block breadcrumbs %}
+<div class="breadcrumbs"><a href="{% url 'admin:index' %}">Inicio</a> &rsaquo; <a href="{{ cancel_url }}">Numeración</a> &rsaquo; Vaciar agenda</div>
+{% endblock %}
+{% block content %}
+<div class="module">
+  <h2>Se eliminarán permanentemente {{ cantidad }} expedientes</h2>
+  <p>También se borrará toda la auditoría existente y los correlativos anuales:</p>
+  {% if correlativos %}<ul>{% for anio, ultimo in correlativos %}<li>{{ anio }}: último número {{ ultimo }}</li>{% endfor %}</ul>{% else %}<p>No hay correlativos guardados.</p>{% endif %}
+  <p>La numeración quedará en cero y deshabilitada. Para volver a registrar expedientes, un administrador deberá validar el correlativo con el libro físico. Se conservará una nueva entrada de auditoría con el usuario y el motivo de esta limpieza.</p>
+</div>
+<form method="post">
+  {% csrf_token %}
+  {{ form.as_p }}
+  <div class="submit-row">
+    <input type="submit" class="deletelink" value="Eliminar expedientes y reiniciar">
+    <a href="{{ cancel_url }}">Cancelar</a>
+  </div>
+</form>
+{% endblock %}
