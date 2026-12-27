@@ -26,9 +26,10 @@ class PortalAccessSerializer(serializers.Serializer):
         return value
 
 
-def local_auth_response(user):
+def local_auth_response(user, refresh=None):
     role = user.rol.descripcion if user.rol and user.rol.estado else ''
-    refresh = RefreshToken.for_user(user)
+    # Al renovar se conserva el refresh original: la sesion vence y obliga a volver al portal.
+    refresh = refresh or RefreshToken.for_user(user)
     refresh['username'] = user.username
     refresh['rol'] = role
     refresh['sistemas'] = [settings.PORTAL_SYSTEM_CODE]
@@ -138,7 +139,7 @@ class LocalTokenRefreshView(APIView):
             user = LocalJWTAuthentication().get_user(refresh)
         except TokenError as exc:
             raise AuthenticationFailed('El refresh local es invalido o esta vencido.') from exc
-        return Response(local_auth_response(user))
+        return Response(local_auth_response(user, refresh))
 
     def get_authenticate_header(self, request):
         return 'Bearer'

@@ -2,6 +2,9 @@ from datetime import datetime, timedelta, timezone
 import os
 import runpy
 from importlib import import_module
+from importlib.util import find_spec
+from io import StringIO
+from unittest import skipUnless
 from unittest.mock import patch
 
 import jwt
@@ -11,6 +14,8 @@ from django.contrib.auth import get_user_model
 from django.contrib.auth.hashers import make_password
 from django.contrib.auth.models import Group
 from django.core.exceptions import ImproperlyConfigured
+from django.core.management import call_command
+from django.core.management.base import CommandError
 from django.db import connection
 from django.test import override_settings
 from django.urls import reverse
@@ -18,6 +23,7 @@ from rest_framework.test import APITestCase
 
 from agenda.models import Agenda, ControlNumeracion
 from roles.models import Rol
+from usuarios.models import AuditoriaUsuario, PasswordHistory
 
 User = get_user_model()
 
@@ -53,7 +59,7 @@ class PortalAuthenticationTests(APITestCase):
         self.assertEqual(user.portal_user_id, '1001')
         self.assertEqual(response.data['rol'], 'CONSULTOR')
         self.assertNotEqual(user.pk, 1001)
-        token = jwt.decode(response.data['access'], settings.PORTAL_SIGNING_KEY, algorithms=['HS256'])
+        token = jwt.decode(response.data['access'], settings.SIMPLE_JWT['SIGNING_KEY'], algorithms=['HS256'])
         self.assertEqual(str(token['user_id']), str(user.pk))
         self.assertEqual(token['rol'], 'CONSULTOR')
         self.assertEqual(token['local_system'], 'agenda')
@@ -182,7 +188,7 @@ class PortalAuthenticationTests(APITestCase):
         self.login()
         User.objects.update(rol=Rol.objects.get(descripcion='ADMINISTRATIVO'))
         ControlNumeracion.objects.filter(pk=1).update(habilitado=True)
-        self.assertEqual(self.client.post(reverse('agenda-manual'), {'causante': 'Juan', 'asunto': 'Nota'}).status_code, 201)
+        self.assertEqual(self.client.post(reverse('agenda-manual'), {'letra': 'A', 'causante': 'Juan', 'asunto': 'Nota'}).status_code, 201)
         User.objects.update(rol=Rol.objects.get(descripcion='CONSULTOR'))
         self.assertEqual(self.client.post(reverse('agenda-manual'), {'letra': 'A'}).status_code, 403)
 
@@ -227,6 +233,71 @@ class PortalAuthenticationTests(APITestCase):
         self.assertEqual(response.data['user']['rol_detalle'], user.rol.descripcion)
 
 
+    def test_local_session_is_not_valid_for_portal_or_other_systems(self):
+        data = self.login()
+        for name in ('access', 'refresh'):
+            with self.assertRaises(jwt.InvalidSignatureError):
+                jwt.decode(data[name], settings.PORTAL_SIGNING_KEY, algorithms=['HS256'])
+        self.assertEqual(self.exchange(data['access']).status_code, 401)
+
+    def test_refresh_does_not_extend_session_forever(self):
+        data = self.login()
+        response = self.client.post(reverse('local-token-refresh'), {'refresh': data['refresh']}, format='json')
+        def expiry(token):
+            return jwt.decode(token, options={'verify_signature': False})['exp']
+        self.assertEqual(expiry(response.data['refresh']), expiry(data['refresh']))
+        self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {response.data['access']}")
+        self.assertEqual(self.client.get(reverse('my-permissions')).status_code, 200)
+
+
+class ProductionSettingsTests(APITestCase):
+    BASE = {'ENVIRONMENT': 'PRODUCCION', 'DJANGO_DEBUG': '', 'SECRET_KEY': 'x1' * 30, 'ALLOWED_HOSTS': 'agenda.dpa,127.0.0.1',
+        'SIGNING_KEY': 'portal-key-with-at-least-32-characters', 'PORTAL_SYSTEM_CODE': 'agenda', 'LOCAL_JWT_SIGNING_KEY': '',
+        'AGENDA_API_KEYS': '{}', 'EXPEDIENTES_API_KEYS': '{}'}
+
+    def load(self, **values):
+        env = {**self.BASE, **values}
+        env.pop('DJANGO_DEBUG')
+        with patch.dict(os.environ, env), patch('dotenv.load_dotenv'):
+            for name in ('DJANGO_DEBUG', 'AGENDA_PERMITIR_LIMPIEZA', 'HTTPS_ENABLED'):
+                os.environ.pop(name, None)
+            return runpy.run_path(str(settings.BASE_DIR / 'config' / 'settings.py'))
+
+    def test_production_defaults_are_closed(self):
+        loaded = self.load()
+        self.assertFalse(loaded['DEBUG'])
+        self.assertFalse(loaded['AGENDA_PERMITIR_LIMPIEZA'])
+        self.assertNotEqual(loaded['SIMPLE_JWT']['SIGNING_KEY'], loaded['PORTAL_SIGNING_KEY'])
+
+    def test_unsafe_production_values_are_rejected(self):
+        for values in ({'SECRET_KEY': 'corta'}, {'SECRET_KEY': 'django-insecure-' + 'x' * 60},
+                       {'ALLOWED_HOSTS': ''}, {'SIGNING_KEY': self.BASE['SECRET_KEY']}):
+            with self.subTest(names=list(values)), self.assertRaises(ImproperlyConfigured):
+                self.load(**values)
+
+    def test_health_is_public_and_checks_database(self):
+        self.assertEqual(self.client.get('/api/salud/').json(), {'estado': 'ok'})
+
+
+class AssignAdministratorTests(APITestCase):
+    def test_command_assigns_role_once_and_audits(self):
+        user = User.objects.create_user(username='20111111112', rol=Rol.objects.get(descripcion='CONSULTOR'))
+        for _ in range(2):
+            call_command('asignar_administrador', user.username, stdout=StringIO())
+        user.refresh_from_db()
+        self.assertEqual(user.rol.descripcion, 'ADMINISTRADOR')
+        self.assertFalse(user.is_superuser)
+        self.assertEqual(AuditoriaUsuario.objects.filter(usuario=user, accion='ROL_CAMBIADO').count(), 1)
+
+    def test_command_requires_existing_active_user(self):
+        User.objects.create_user(username='inactivo', is_active=False)
+        for username in ('inexistente', 'inactivo'):
+            with self.assertRaises(CommandError):
+                call_command('asignar_administrador', username)
+
+
+# La migracion 0002_import_legacy_users se quito al rehacer las migraciones.
+@skipUnless(find_spec('usuarios.migrations.0002_import_legacy_users'), 'La migracion historica ya no existe.')
 class LegacyUserMigrationTests(APITestCase):
     def test_import_keeps_identity_password_role_and_groups(self):
         password = make_password('local-test-password')
@@ -273,3 +344,10 @@ class AdminPagesTests(APITestCase):
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, entry.numero_formateado)
         self.assertEqual(self.client.get(reverse('admin:agenda_agenda_change', args=[entry.pk])).status_code, 200)
+
+    def test_password_hashes_are_never_shown(self):
+        entry = PasswordHistory.objects.create(user=self.admin, password='hash-de-prueba')
+        for url in (reverse('admin:usuarios_passwordhistory_changelist'), reverse('admin:usuarios_passwordhistory_change', args=[entry.pk])):
+            response = self.client.get(url)
+            self.assertEqual(response.status_code, 200)
+            self.assertNotContains(response, 'hash-de-prueba')

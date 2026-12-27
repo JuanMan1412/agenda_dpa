@@ -1,5 +1,7 @@
 # Autenticación de Agenda DPA
 
+> Para desplegar, seguir [PRODUCCION.md](PRODUCCION.md). La sección de migraciones de este documento es histórica: esos archivos se rehicieron.
+
 La aplicación evolucionó a **Registro de Expedientes DPA**. La autenticación descrita aquí se conserva; el modelo administrativo, los permisos por acción y los contratos actuales se documentan en [REGISTRO_EXPEDIENTES.md](REGISTRO_EXPEDIENTES.md).
 
 Se implementó el contrato de `REPLICAR_AUTENTICACION_PORTAL.md` para la agenda. El frontend de Agenda usa `http://localhost:5176`, su backend `http://localhost:8000`, el frontend central `http://localhost:5173` y la API central `http://localhost:8001/api`.
@@ -32,7 +34,7 @@ Vite utiliza el puerto 5176 con `strictPort`: no cambia silenciosamente a otro o
 
 ## Usuarios y permisos locales
 
-`usuarios` y `roles` están registradas en `INSTALLED_APPS`, y `AUTH_USER_MODEL='usuarios.User'`. La identidad central se guarda en `usuarios.User.portal_user_id`, el nombre exacto en `nombre_completo` y el rol en la relación con `roles.Rol`. La autenticación está en `usuarios/authentication.py`, el canje y refresh en `usuarios/views/portal.py`, y los permisos de agenda en `roles/permissions.py`. `portal_accounts` ya no es una aplicación activa; sólo se conservan sus archivos de migración históricos. El módulo de referencia `utils` no se utiliza para proteger la agenda.
+`usuarios` y `roles` están registradas en `INSTALLED_APPS`, y `AUTH_USER_MODEL='usuarios.User'`. La identidad central se guarda en `usuarios.User.portal_user_id`, el nombre exacto en `nombre_completo` y el rol en la relación con `roles.Rol`. La autenticación está en `usuarios/authentication.py`, el canje y refresh en `usuarios/views/portal.py`, y los permisos de agenda en `roles/permissions.py`. `portal_accounts` ya no es una aplicación activa; sólo se conservan sus archivos de migración históricos.
 
 | Rol local | Consultar agenda | Registrar manualmente |
 | --- | --- | --- |
@@ -54,7 +56,7 @@ Administrar los usuarios y sus roles desde `/admin/`, en las apps **Usuarios** y
 - `POST /api/auth/token/refresh/`: acepta exclusivamente refresh local y consulta el estado y rol actuales. El frontend almacena el refresh, pero ante 401 limpia la sesión y vuelve a `/portal-access`; no renueva automáticamente.
 - `POST /api/agenda/reservar/`: conserva el contrato servidor a servidor por `X-Api-Key`, con claves configuradas mediante `AGENDA_API_KEYS`. Un JWT de navegador no reemplaza esa credencial.
 
-Los tokens locales contienen `local_system`, el vínculo central, el ID local y los claims de rol/sistemas. El autenticador rechaza directamente los tokens centrales en las rutas privadas y consulta `usuarios.User` y su rol en cada petición. Access local dura 15 minutos y refresh local un día.
+Los tokens locales contienen `local_system`, el vínculo central, el ID local y los claims de rol/sistemas. El autenticador rechaza directamente los tokens centrales en las rutas privadas y consulta `usuarios.User` y su rol en cada petición. Access local dura 5 horas y refresh local un día; renovar no extiende ese día. Se firman con `LOCAL_JWT_SIGNING_KEY` (por defecto `SECRET_KEY`), nunca con la clave del portal: el portal toma `user_id` como usuario central y aceptaría un ID local de Agenda.
 
 `PortalAccess` acepta los alias de la guía y prioriza query sobre fragmento. Borra la credencial de la URL al comenzar, incluso si el canje falla; no la muestra ni registra. Comparte una sola promesa entre las ejecuciones de StrictMode y evita guardar sesión después del desmontaje. Un 403 muestra acceso denegado sin cerrar la sesión.
 

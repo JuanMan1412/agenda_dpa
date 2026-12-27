@@ -1,5 +1,6 @@
 from django.contrib import admin
 from django import forms
+from django.conf import settings
 from django.core.exceptions import PermissionDenied
 from django.shortcuts import redirect
 from django.template.response import TemplateResponse
@@ -79,7 +80,8 @@ class ControlNumeracionAdmin(ConsultaAdmin):
         context = {**self.admin_site.each_context(request), 'opts': self.model._meta,
             'title': 'Configurar numeración de expedientes', 'form': form, 'numeracion': state,
             'control': ControlNumeracion.objects.filter(pk=1).first()}
-        context['limpiar_url'] = reverse('admin:agenda_controlnumeracion_limpiar')
+        if settings.AGENDA_PERMITIR_LIMPIEZA:
+            context['limpiar_url'] = reverse('admin:agenda_controlnumeracion_limpiar')
         return TemplateResponse(request, 'admin/agenda/confirmar_numeracion.html', context)
 
     def get_urls(self):
@@ -88,7 +90,7 @@ class ControlNumeracionAdmin(ConsultaAdmin):
         return custom_urls + super().get_urls()
 
     def limpiar_agenda_view(self, request):
-        if not puede_confirmar_numeracion(request.user):
+        if not settings.AGENDA_PERMITIR_LIMPIEZA or not puede_confirmar_numeracion(request.user):
             raise PermissionDenied
         form = LimpiarAgendaForm(request.POST or None)
         if request.method == 'POST' and form.is_valid():
@@ -98,10 +100,10 @@ class ControlNumeracionAdmin(ConsultaAdmin):
             except ValueError as exc:
                 form.add_error(None, str(exc))
             else:
-                self.message_user(request, f'Se eliminaron {cantidad} expedientes. La numeraciÃ³n quedÃ³ en cero y bloqueada.')
+                self.message_user(request, f'Se eliminaron {cantidad} expedientes. La numeración quedó en cero y bloqueada.')
                 return redirect(reverse('admin:agenda_controlnumeracion_changelist'))
         context = {**self.admin_site.each_context(request), 'opts': self.model._meta,
-            'title': 'Vaciar expedientes y reiniciar numeraciÃ³n', 'form': form,
+            'title': 'Vaciar expedientes y reiniciar numeración', 'form': form,
             'cantidad': Agenda.objects.count(), 'correlativos': list(
                 CorrelativoAnual.objects.order_by('-anio').values_list('anio', 'ultimo_numero')),
             'cancel_url': reverse('admin:agenda_controlnumeracion_changelist')}

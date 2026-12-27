@@ -48,6 +48,21 @@ DEBUG = env_bool('DJANGO_DEBUG', ENVIRONMENT in {'l', 'local', 'dev', 'developme
 
 ALLOWED_HOSTS = env_list('ALLOWED_HOSTS', 'localhost,127.0.0.1' if DEBUG else '')
 
+if not DEBUG:
+    if len(SECRET_KEY) < 50 or SECRET_KEY.startswith('django-insecure'):
+        raise ImproperlyConfigured('En produccion SECRET_KEY debe ser propia y tener al menos 50 caracteres.')
+    if not ALLOWED_HOSTS:
+        raise ImproperlyConfigured('En produccion configura ALLOWED_HOSTS.')
+
+# La red interna DPA publica por HTTP. Activar solo cuando nginx sirva Agenda por HTTPS.
+HTTPS_ENABLED = env_bool('HTTPS_ENABLED', False)
+SESSION_COOKIE_SECURE = CSRF_COOKIE_SECURE = HTTPS_ENABLED
+if HTTPS_ENABLED:
+    SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
+
+# Vaciar expedientes y auditoria es una herramienta de pruebas: apagada salvo pedido explicito.
+AGENDA_PERMITIR_LIMPIEZA = env_bool('AGENDA_PERMITIR_LIMPIEZA', DEBUG)
+
 
 # ---------------------------------------------------------
 # APPLICATIONS
@@ -136,6 +151,9 @@ DATABASES = {
         'PASSWORD': os.getenv('DB_PASSWORD'),
         'HOST': os.getenv('DB_HOST'),
         'PORT': os.getenv('DB_PORT'),
+        # El frontend consulta novedades cada pocos segundos: reutilizar conexiones.
+        'CONN_MAX_AGE': 60,
+        'CONN_HEALTH_CHECKS': True,
     }
 }
 
@@ -177,7 +195,24 @@ USE_TZ = True
 # STATIC FILES
 # ---------------------------------------------------------
 
-STATIC_URL = 'static/'
+STATIC_URL = '/static/'
+STATIC_ROOT = BASE_DIR / 'staticfiles'
+
+
+# ---------------------------------------------------------
+# LOGGING
+# ---------------------------------------------------------
+
+# Sin esto, con DEBUG apagado Django no escribe los errores 500 en ningun lado.
+# gunicorn/systemd los guardan: journalctl -u agenda
+LOGGING = {
+    'version': 1,
+    'disable_existing_loggers': False,
+    'formatters': {'simple': {'format': '{asctime} {levelname} {name}: {message}', 'style': '{'}},
+    'handlers': {'stderr': {'class': 'logging.StreamHandler', 'formatter': 'simple'}},
+    'root': {'handlers': ['stderr'], 'level': 'WARNING'},
+    'loggers': {'django': {'handlers': ['stderr'], 'level': 'INFO', 'propagate': False}},
+}
 
 
 # ---------------------------------------------------------
@@ -205,6 +240,8 @@ REST_FRAMEWORK = {
     ],
     'DEFAULT_PERMISSION_CLASSES': ['rest_framework.permissions.IsAuthenticated'],
 }
+if not DEBUG:
+    REST_FRAMEWORK['DEFAULT_RENDERER_CLASSES'] = ['rest_framework.renderers.JSONRenderer']
 
 
 # ---------------------------------------------------------
@@ -262,9 +299,14 @@ if not PORTAL_SYSTEM_CODE:
 PORTAL_DEFAULT_ROLE = os.getenv('PORTAL_DEFAULT_ROLE', 'CONSULTOR').strip().upper()
 if PORTAL_DEFAULT_ROLE not in {'CONSULTOR', 'ADMINISTRATIVO', 'ADMINISTRADOR'}:
     raise ImproperlyConfigured('PORTAL_DEFAULT_ROLE no es un rol de Agenda DPA.')
+# Las sesiones de Agenda se firman con una clave propia. Con la del portal, los demas
+# sistemas aceptarian estos tokens y tomarian el ID local como un usuario central.
+LOCAL_JWT_SIGNING_KEY = os.getenv('LOCAL_JWT_SIGNING_KEY', '').strip() or SECRET_KEY
+if LOCAL_JWT_SIGNING_KEY == PORTAL_SIGNING_KEY:
+    raise ImproperlyConfigured('SECRET_KEY / LOCAL_JWT_SIGNING_KEY debe ser distinta de SIGNING_KEY.')
 SIMPLE_JWT = {
     'ALGORITHM': 'HS256',
-    'SIGNING_KEY': PORTAL_SIGNING_KEY,
+    'SIGNING_KEY': LOCAL_JWT_SIGNING_KEY,
     'ACCESS_TOKEN_LIFETIME': timedelta(hours=5),
     'REFRESH_TOKEN_LIFETIME': timedelta(days=1),
 }

@@ -1,3 +1,5 @@
+import re
+from collections.abc import Mapping
 from django.db.models import Count, Max, Q
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
@@ -38,7 +40,6 @@ def filtrar(queryset, params):
     if data.get('hoy'): queryset = queryset.filter(fecha_hora__date=timezone.localdate())
     query = data.get('q', '').strip()
     if query:
-        import re
         official = re.fullmatch(r'(\d{1,10})/([A-Za-z0-9]{1,20})-([A-Za-zÁÉÍÓÚÜÑáéíóúüñ]{1,10})-(\d{4})', query)
         legacy = re.fullmatch(r'(\d{1,10})/(\d{4})', query)
         if official:
@@ -48,7 +49,7 @@ def filtrar(queryset, params):
             queryset = queryset.filter(numero=int(legacy.group(1)), anio=int(legacy.group(2)))
         else:
             lookup = Q(causante__icontains=query) | Q(asunto__icontains=query) | Q(referencia_externa__icontains=query) | Q(letra__icontains=query)
-            if query.isdigit(): lookup |= Q(numero=int(query))
+            if query.isdecimal(): lookup |= Q(numero=int(query))
             queryset = queryset.filter(lookup)
     return queryset.order_by('fecha_hora', 'id') if data.get('orden') == 'fecha_asc' else queryset.order_by('-anio', '-numero')
 
@@ -183,7 +184,8 @@ class AgendaReservaExternaView(APIView):
     permission_classes = [EsAplicacionExterna]
     permiso_servicio = 'reservar'
     def post(self, request):
-        data = request.data.copy()
+        if not isinstance(request.data, Mapping): raise ValidationError({'detail': 'Se requiere un objeto JSON.'})
+        data = dict(request.data.items())
         if 'referencia_externa' in data:
             if 'referencia' in data and data['referencia'] != data['referencia_externa']:
                 raise ValidationError({'referencia': 'Las referencias no coinciden.'})

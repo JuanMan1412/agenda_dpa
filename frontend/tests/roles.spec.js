@@ -115,6 +115,24 @@ test('desactivar requiere confirmación y muestra rechazo del último administra
   await expect(page.locator('[data-sonner-toast][data-type="error"]')).toContainText('Debe existir al menos un administrador activo en el sistema.');
 });
 
+test('la letra de un expediente reservado por Trámites no se puede cambiar', async ({ page }) => {
+  await setup(page, 'ADMINISTRATIVO');
+  const record = { id: 1, numero_formateado: '0001/325-ED-2026', letra: 'ED', sistema_origen: 'TRAMITES', causante: 'Persona', asunto: 'Nota', estado_sigedoc: 'PENDIENTE' };
+  await page.route(/\/api\/expedientes\/(?:\?.*)?$/, (route) => route.fulfill({ json: { count: 1, next: null, results: [record] } }));
+  let changed;
+  await page.route('**/api/expedientes/1/', (route) => {
+    changed = route.request().postDataJSON();
+    return route.fulfill({ json: { ...record, ...changed } });
+  });
+  await page.goto('/');
+  await page.getByRole('button', { name: /^Editar/ }).click();
+  await expect(page.getByLabel('Letra *')).toBeDisabled();
+  await page.getByRole('textbox', { name: /Causante/ }).fill('Persona corregida');
+  await page.getByRole('button', { name: 'Guardar cambios' }).click();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  expect(changed).toEqual({ causante: 'Persona corregida', asunto: 'Nota' });
+});
+
 test('administrativo edita datos descriptivos conservando número y estado', async ({ page }) => {
   await setup(page, 'ADMINISTRATIVO');
   let changed;

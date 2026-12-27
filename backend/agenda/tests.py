@@ -244,6 +244,33 @@ class RegistroTests(APITestCase):
         self.assertEqual(Agenda.objects.count(), 0)
         self.assertEqual(CorrelativoAnual.objects.get(anio=timezone.localdate().year).ultimo_numero, 0)
 
+    def test_retry_still_works_after_mesa_corrects_data(self):
+        original = self.reserve()
+        self.client.force_authenticate(user=self.user)
+        url = reverse('expediente-detalle', args=[original.data['id']])
+        for values in ({'causante': 'Juan Pérez'}, {'causante': 'Juan A. Pérez', 'asunto': 'Corregido'}):
+            self.assertEqual(self.client.patch(url, values, format='json').status_code, 200)
+        retry = self.reserve()
+        self.assertEqual((retry.status_code, retry.data['id']), (200, original.data['id']))
+        self.assertEqual(retry.data['causante'], 'Juan A. Pérez')
+        self.assertEqual(self.reserve(causante='Juan A. Pérez').status_code, 409)
+
+    def test_external_official_number_cannot_change(self):
+        original = self.reserve()
+        self.client.force_authenticate(user=self.user)
+        url = reverse('expediente-detalle', args=[original.data['id']])
+        self.assertEqual(self.client.patch(url, {'letra': 'X'}, format='json').status_code, 400)
+        same = self.client.patch(url, {'letra': 'ed', 'asunto': 'Corregido'}, format='json')
+        self.assertEqual(same.status_code, 200)
+        self.assertEqual(same.data['numero_formateado'], original.data['numero_formateado'])
+
+    def test_malformed_input_is_rejected_without_server_error(self):
+        self.assertEqual(self.client.get(reverse('expediente-listar'), {'q': '²'}).status_code, 200)
+        self.client.force_authenticate(user=None)
+        for body in ('texto', [1], None):
+            response = self.client.post(reverse('integracion-reservar'), body, format='json', HTTP_X_API_KEY='test-service-key')
+            self.assertEqual(response.status_code, 400)
+
     def test_retry_keeps_annulled_original(self):
         original = self.reserve()
         self.client.force_authenticate(user=self.user)

@@ -1,10 +1,10 @@
 from django.contrib.auth import get_user_model
-from django.test import TestCase, Client
+from django.test import TestCase, TransactionTestCase, Client, override_settings
 from django.urls import reverse
 from django.utils import timezone
 from roles.models import Rol
-from .models import AuditoriaExpediente, ControlNumeracion, CorrelativoAnual
-from .services import cargar_manual
+from .models import Agenda, AuditoriaExpediente, ControlNumeracion, CorrelativoAnual
+from .services import cargar_manual, confirmar_numeracion
 
 
 class NumeracionAdminTests(TestCase):
@@ -61,3 +61,27 @@ class NumeracionAdminTests(TestCase):
         client.force_login(self.user)
         self.assertEqual(client.post(self.url, {'anio': self.year, 'ultimo_numero_libro': 100,
             'confirmar': 'on'}).status_code, 403)
+
+
+class LimpiezaAdminTests(TransactionTestCase):
+    # Transacciones reales: PostgreSQL no permite TRUNCATE dentro de la transacción de TestCase.
+    def setUp(self):
+        rol, _ = Rol.objects.get_or_create(descripcion='ADMINISTRADOR')
+        self.user = get_user_model().objects.create_user(username='limpieza.admin', is_staff=True, rol=rol)
+        self.client.force_login(self.user)
+        self.url = reverse('admin:agenda_controlnumeracion_changelist')
+
+    def test_cleanup_is_only_available_when_enabled(self):
+        cargar = {'motivo': 'Fin de pruebas', 'frase': 'LIMPIAR AGENDA'}
+        url = reverse('admin:agenda_controlnumeracion_limpiar')
+        confirmar_numeracion(anio=timezone.localdate().year, ultimo_numero_libro=10, usuario=self.user)
+        cargar_manual(usuario=self.user, causante='Persona', asunto='Nota')
+        with override_settings(AGENDA_PERMITIR_LIMPIEZA=False):
+            self.assertNotContains(self.client.get(self.url), url)
+            self.assertEqual(self.client.post(url, cargar).status_code, 403)
+            self.assertEqual(Agenda.objects.count(), 1)
+        with override_settings(AGENDA_PERMITIR_LIMPIEZA=True):
+            self.assertContains(self.client.get(self.url), url)
+            self.assertEqual(self.client.post(url, cargar).status_code, 302)
+        self.assertEqual(Agenda.objects.count(), 0)
+        self.assertFalse(ControlNumeracion.objects.get(pk=1).habilitado)

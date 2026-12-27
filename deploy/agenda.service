@@ -1,0 +1,19 @@
+# /etc/systemd/system/agenda.service
+# Ajustar la carpeta y el puerto. Ver puertos ocupados: ss -ltn
+[Unit]
+Description=Agenda DPA Django
+After=network.target
+
+[Service]
+User=aapanel
+Group=aapanel
+UMask=0027
+WorkingDirectory=/www/wwwroot/agenda.dpa/agenda_dpa/backend
+ExecStart=/www/wwwroot/agenda.dpa/agenda_dpa/backend/venv/bin/gunicorn --workers 3 --timeout 60 --bind 127.0.0.1:8008 config.wsgi:application
+Restart=always
+RestartSec=5
+PrivateTmp=true
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target

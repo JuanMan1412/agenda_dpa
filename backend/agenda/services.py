@@ -44,6 +44,8 @@ def limpiar_agenda_y_reiniciar_numeracion(*, usuario, motivo):
     """Elimina todos los expedientes y reinicia los correlativos de forma auditada."""
     if not puede_confirmar_numeracion(usuario):
         raise ValueError('Se requiere un administrador local activo.')
+    if not settings.AGENDA_PERMITIR_LIMPIEZA:
+        raise ValueError('La limpieza esta deshabilitada en este entorno.')
     if not motivo.strip():
         raise ValueError('El motivo es obligatorio.')
 
@@ -114,6 +116,15 @@ def confirmar_numeracion(*, anio, ultimo_numero_libro, usuario):
     return ultimo_numero_libro + 1
 
 
+def _datos_originales(registro):
+    """Causante, asunto y tipo tal como se solicitaron, antes de correcciones de Mesa de Entrada."""
+    datos = {'causante': registro.causante, 'asunto': registro.asunto, 'tipo': registro.tipo}
+    # De la edicion mas nueva a la mas vieja: queda el primer valor de cada campo.
+    for cambios in registro.auditoria.filter(accion='EDITAR_REGISTRO').order_by('-id').values_list('datos', flat=True):
+        datos.update({campo: cambios[campo]['anterior'] for campo in datos if campo in cambios})
+    return datos
+
+
 @transaction.atomic
 def crear_registro(*, causante, asunto, tipo='', letra='', usuario=None, sistema='', referencia=None, idempotencia=None):
     if sistema:
@@ -137,8 +148,9 @@ def crear_registro(*, causante, asunto, tipo='', letra='', usuario=None, sistema
             raise ConflictoRegistro('La referencia y la clave de idempotencia corresponden a expedientes distintos.')
         if matches:
             existing = matches[0]
+            # Se compara con la solicitud original: corregir el causante no debe romper los reintentos.
             if (existing.referencia_externa != referencia
-                or (existing.causante, existing.asunto, existing.tipo) != (causante, asunto, tipo)):
+                or _datos_originales(existing) != {'causante': causante, 'asunto': asunto, 'tipo': tipo}):
                 raise ConflictoRegistro('La solicitud repetida tiene datos distintos al expediente original.')
             return existing, False
     # Los reintentos ya asignados siguen disponibles aun si se bloquean nuevas altas.
@@ -213,9 +225,13 @@ def editar_registro(registro_id, usuario, values):
     if registro.anulado:
         raise ConflictoRegistro('Un expediente anulado no puede editarse.')
     changes = {}
-    if 'letra' in values and values['letra'] != registro.letra:
-        changes['letra'] = {'anterior': registro.letra, 'nuevo': values['letra'].upper()}
-        registro.letra = values['letra'].upper()
+    letra = values.get('letra', registro.letra).upper()
+    if letra != registro.letra.upper():
+        if registro.sistema_origen:
+            # El sistema de origen ya guardo el numero completo y rechaza que cambie.
+            raise ValidationError({'letra': 'La letra de un expediente reservado por otro sistema no puede cambiarse.'})
+        changes['letra'] = {'anterior': registro.letra, 'nuevo': letra}
+        registro.letra = letra
     for field in ('causante', 'asunto'):
         if field in values and values[field] != getattr(registro, field):
             changes[field] = {'anterior': getattr(registro, field), 'nuevo': values[field]}

@@ -1,5 +1,7 @@
 # Registro de Expedientes DPA
 
+> Para desplegar, seguir [PRODUCCION.md](PRODUCCION.md). Las migraciones 0003–0005 y las cantidades de pruebas citadas abajo son históricas.
+
 ## Resultado y condición de habilitación
 
 Agenda evolucionó sobre su tabla existente a un registro administrativo con numeración anual, acceso del Portal DPA, integración de servicios, estados SIGEDoc, anulación y auditoría. Mesa de Entrada y Trámites usan el mismo contador; no existe un segundo número para SIGEDoc.
@@ -68,7 +70,7 @@ La creación funciona dentro de `transaction.atomic`:
 
 Las restricciones únicas de PostgreSQL respaldan los bloqueos. No se utiliza `MAX(numero)+1` para asignar números en solicitudes. Los máximos se consultan únicamente para mostrar el estado o migrar/confirmar el piso del contador.
 
-La idempotencia externa usa `(sistema_origen, referencia_externa)`, obligatoria para cada solicitud; opcionalmente admite `Idempotency-Key`. La manual también admite ese header y el frontend genera una clave por formulario, conservándola después de un error de red. Un reintento idéntico devuelve 200, el mismo ID y número, sin avanzar el contador ni repetir la auditoría. Datos distintos para la misma referencia devuelven 409. La referencia y la clave no pueden señalar dos expedientes distintos.
+La idempotencia externa usa `(sistema_origen, referencia_externa)`, obligatoria para cada solicitud; opcionalmente admite `Idempotency-Key`. La manual también admite ese header y el frontend genera una clave por formulario, conservándola después de un error de red. Un reintento idéntico devuelve 200, el mismo ID y número, sin avanzar el contador ni repetir la auditoría. Datos distintos para la misma referencia devuelven 409; se comparan con la solicitud original, aunque Mesa de Entrada haya corregido después el causante o el asunto. La referencia y la clave no pueden señalar dos expedientes distintos.
 
 La identidad del sistema procede de su credencial. Trámites no puede reservar en nombre de Obras ni consultar un expediente ajeno. Una reserva del 31/12/2026 reintentada el 01/01/2027 conserva su número de 2026; no consume un número de 2027. También se conserva el expediente original si fue anulado.
 
@@ -98,7 +100,7 @@ Filtros de listado: `q` (número correlativo, identificador completo `NNNN/325-E
 
 Un rol desconocido o deshabilitado no obtiene permisos. “Mesa de Entrada” sigue siendo una oficina y una denominación de origen, no un rol. Los permisos se aplican en el backend, incluida cada acción personalizada; la UI sólo refleja esos permisos.
 
-Compatibilidad: `GET /api/agenda/` sigue devolviendo una lista sin paginación. `/api/agenda/manual/` y `/api/agenda/reservar/` apuntan a los servicios nuevos. El alta manual requiere letra; causante y asunto son opcionales. La letra también se puede editar. El tipo manual se asigna en backend. En reservas externas se exige referencia y la letra se asigna en backend (`ED` para TRAMITES). Se acepta `referencia_externa` como alias de `referencia`. El correlativo, año y código de repartición no se aceptan desde el cliente.
+Compatibilidad: `GET /api/agenda/` sigue devolviendo una lista sin paginación. `/api/agenda/manual/` y `/api/agenda/reservar/` apuntan a los servicios nuevos. El alta manual requiere letra; causante y asunto son opcionales. La letra también se puede editar, salvo en expedientes reservados por otro sistema. El tipo manual se asigna en backend. En reservas externas se exige referencia y la letra se asigna en backend (`ED` para TRAMITES). Se acepta `referencia_externa` como alias de `referencia`. El correlativo, año y código de repartición no se aceptan desde el cliente.
 
 ## Integración de Trámites
 
